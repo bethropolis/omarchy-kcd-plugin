@@ -51,6 +51,8 @@ Panel {
   readonly property string pendingPairName: io.pendingPairName
   readonly property string pendingPairId: io.pendingPairId
   readonly property int pendingPairCount: io.pendingPairCount
+  readonly property bool pendingPairExpired: io.pendingPairExpired
+  readonly property bool acceptChecking: io.acceptChecking
   readonly property string pairNotice: io.pairNotice
   readonly property bool startingDaemon: io.startingDaemon
 
@@ -270,6 +272,8 @@ Panel {
             verificationKey: root.verificationKey
             pendingPairId: root.pendingPairId
             acceptEnabled: Kcd.canAcceptPair(root.pendingPairId, root.verificationKey)
+              && !root.pendingPairExpired && !root.acceptChecking
+            expired: root.pendingPairExpired
             queuedCount: root.pendingPairCount
             pairNotice: root.pairNotice
             startingDaemon: root.startingDaemon

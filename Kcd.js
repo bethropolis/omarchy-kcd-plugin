@@ -323,6 +323,38 @@ function canAcceptPair(deviceId, code) {
   return isSafeDeviceId(deviceId) && isValidPairCode(code)
 }
 
+// The daemon drops an incoming request after 25s; 20s leaves the accept
+// command a margin before that deadline.
+var PAIR_REQUEST_TTL_MS = 20000
+
+function isPairRequestFresh(atMs, nowMs) {
+  var at = Number(atMs)
+  var now = Number(nowMs)
+  if (!isFinite(at) || !isFinite(now) || at <= 0) return false
+  return now >= at && now - at < PAIR_REQUEST_TTL_MS
+}
+
+// True only while the daemon still reports this exact incoming request.
+// `kcd pair <id>` falls through to a new request otherwise, so a stale
+// approval must never reach it.
+function isPairPending(devicesJson, deviceId) {
+  if (!isSafeDeviceId(deviceId)) return false
+  var list = null
+  try {
+    list = JSON.parse(String(devicesJson || ""))
+  } catch (e) {
+    return false
+  }
+  if (!(list instanceof Array)) return false
+  for (var i = 0; i < list.length; i++) {
+    var d = list[i]
+    if (d && String(d.id) === String(deviceId)) {
+      return String(d.state || "") === "PAIR_REQUESTED_BY_PEER"
+    }
+  }
+  return false
+}
+
 // Parse one line of `kcd pair --advertise-only --json`.
 // Returns true/false for the advertising transitions, null for anything else.
 function parseAdvertiseOutput(text) {
@@ -524,6 +556,9 @@ if (typeof module !== "undefined") {
     rejectPairCommand: rejectPairCommand,
     isValidPairCode: isValidPairCode,
     canAcceptPair: canAcceptPair,
+    PAIR_REQUEST_TTL_MS: PAIR_REQUEST_TTL_MS,
+    isPairRequestFresh: isPairRequestFresh,
+    isPairPending: isPairPending,
     parseAdvertiseOutput: parseAdvertiseOutput,
     unpairCommand: unpairCommand,
     mountCommand: mountCommand,

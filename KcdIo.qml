@@ -65,6 +65,16 @@ QtObject {
   // to a real request.
   property string pendingPairId: ""
   property string pendingPairName: ""
+  // Arrival stamp and expiry for the reviewed request; the daemon drops
+  // it after 25s, so Accept must stop before then.
+  property double pendingPairAtMs: 0
+  property bool pendingPairExpired: false
+  // Daemon state check in flight; Accept stays disabled meanwhile.
+  property bool acceptChecking: false
+  // Request being accepted; a new request for it proves the daemon had
+  // already dropped the reviewed one.
+  property string acceptInFlightId: ""
+  property string acceptCheckId: ""
   // Extra candidates behind the reviewed one; first request wins so the
   // displayed code cannot change under the owner.
   property var pairQueue: []
@@ -295,12 +305,18 @@ QtObject {
     } else if (type === "pair.requested") {
       io.handlePairRequested(event.deviceId, event.payload)
     } else if (type === "pair.accepted") {
+      io.pairNotice = ""
       io.clearAllPairs()
       io.stopAdvertising()
       io.applyPairState(event.deviceId, "PAIRED")
     } else if (type === "pair.rejected") {
+      if (io.acceptInFlightId === event.deviceId) io.acceptInFlightId = ""
+      var timedOut = !!(event.payload && event.payload.reason === "timeout")
       io.clearPendingPair(event.deviceId)
       io.applyPairState(event.deviceId, "UNPAIRED")
+      if (timedOut && io.pendingPairId === "") {
+        io.pairNotice = "That pairing request had expired. Ask the phone to start a new one."
+      }
     } else if (type === "connectivity.update") {
       io.applySignal(event.deviceId, event.payload)
     } else if (type === "sftp.mounted") {
@@ -388,9 +404,22 @@ QtObject {
     var candidate = {
       id: String(id),
       name: String(p.name || id),
-      key: String(p.verificationKey || "")
+      key: String(p.verificationKey || ""),
+      at: Date.now()
     }
-    if (io.pendingPairId === candidate.id) return
+    io.applyPairState(candidate.id, "PAIR_REQUESTED_BY_PEER")
+    // A fresh request for the device we just accepted means the daemon
+    // had already dropped the reviewed one: cancel it, never pair.
+    if (io.acceptInFlightId !== "" && candidate.id === io.acceptInFlightId) {
+      io.cancelStaleAccept(candidate.id)
+      return
+    }
+    // Same device re-requested (often after an expiry): take the new
+    // code and reset the clock instead of keeping the dead one.
+    if (io.pendingPairId === candidate.id) {
+      io.setPendingPair(candidate)
+      return
+    }
     if (io.pendingPairId === "") {
       io.setPendingPair(candidate)
       return
@@ -412,6 +441,9 @@ QtObject {
     io.pendingPairId = candidate.id
     io.pendingPairName = candidate.name
     io.verificationKey = candidate.key
+    var at = Number(candidate.at)
+    io.pendingPairAtMs = isFinite(at) && at > 0 ? at : Date.now()
+    io.pendingPairExpired = !Kcd.isPairRequestFresh(io.pendingPairAtMs, Date.now())
   }
 
   // Device-scoped so a late event for one candidate cannot clear another.
@@ -425,10 +457,13 @@ QtObject {
       io.pairQueue = kept
       return
     }
+    io.acceptCheckId = ""
     var queue = io.pairQueue
     io.pendingPairId = ""
     io.pendingPairName = ""
     io.verificationKey = ""
+    io.pendingPairAtMs = 0
+    io.pendingPairExpired = false
     if (queue.length === 0) {
       io.pairQueue = []
       return
@@ -441,15 +476,70 @@ QtObject {
     io.pendingPairId = ""
     io.pendingPairName = ""
     io.verificationKey = ""
+    io.pendingPairAtMs = 0
+    io.pendingPairExpired = false
+    io.acceptCheckId = ""
+    io.acceptInFlightId = ""
     io.pairQueue = []
   }
 
-  // Accept exactly the reviewed id and code; a codeless request is refused.
+  // `kcd pair <id>` starts a new request when the pending one is gone,
+  // so ask the daemon for the authoritative state first.
   function acceptPendingPair() {
+    if (io.acceptChecking || pairCheckProc.running) return
     if (!Kcd.canAcceptPair(io.pendingPairId, io.verificationKey)) return
-    var cmd = Kcd.acceptPairCommand(io.pendingPairId)
-    if (!cmd) return
-    Quickshell.execDetached(cmd)
+    if (io.pendingPairExpired || !Kcd.isPairRequestFresh(io.pendingPairAtMs, Date.now())) {
+      io.expirePendingPair()
+      return
+    }
+    io.acceptCheckId = io.pendingPairId
+    io.acceptChecking = true
+    pairCheckProc.command = ["kcd", "devices", "--json"]
+    pairCheckProc.running = true
+  }
+
+  function onPairCheckOutput(exitCode, text) {
+    if (!io.acceptChecking) return
+    io.acceptChecking = false
+    var id = io.acceptCheckId
+    io.acceptCheckId = ""
+    // A refusal, timeout, or newer request while checking voids the send.
+    if (id === "" || id !== io.pendingPairId) return
+    if (exitCode !== 0) {
+      io.pairNotice = "Could not verify the pairing request. Try again."
+      return
+    }
+    if (!Kcd.isPairPending(text, id)) {
+      io.expirePendingPair()
+      return
+    }
+    io.acceptInFlightId = id
+    var cmd = Kcd.acceptPairCommand(id)
+    if (cmd) Quickshell.execDetached(cmd)
+    acceptWatchdog.restart()
+  }
+
+  // A request the daemon no longer holds must be refused, never re-sent
+  // as a fresh pairing.
+  function expirePendingPair() {
+    var id = io.pendingPairId
+    io.clearPendingPair(id)
+    io.applyPairState(id, "UNPAIRED")
+    if (io.pendingPairId === "") {
+      io.pairNotice = "That pairing request had expired. Ask the phone to start a new one."
+    }
+  }
+
+  // The accept produced a new request instead: cancel it and say why.
+  function cancelStaleAccept(id) {
+    io.acceptInFlightId = ""
+    var cmd = Kcd.rejectPairCommand(id)
+    if (cmd) Quickshell.execDetached(cmd)
+    io.clearPendingPair(id)
+    io.applyPairState(id, "UNPAIRED")
+    if (io.pendingPairId === "") {
+      io.pairNotice = "That pairing request had expired. Ask the phone to start a new one."
+    }
   }
 
   // Reject so the phone stops offering; keep advertising for the real
@@ -460,6 +550,7 @@ QtObject {
     var cmd = Kcd.rejectPairCommand(id)
     if (cmd) Quickshell.execDetached(cmd)
     io.clearPendingPair(id)
+    io.applyPairState(id, "UNPAIRED")
   }
 
   function applyPairState(id, state) {
@@ -646,6 +737,39 @@ QtObject {
     }
   }
 
+  // Re-evaluates a pending request's age; never ticks while closed.
+  property Timer pairExpiryTimer: Timer {
+    interval: 1000
+    repeat: true
+    running: io.panelOpen && io.pendingPairId !== "" && !io.pendingPairExpired
+    onTriggered: {
+      if (!Kcd.isPairRequestFresh(io.pendingPairAtMs, Date.now())) io.pendingPairExpired = true
+    }
+  }
+
+  // A wedged state query must not leave Accept disabled forever.
+  property Timer pairCheckTimeout: Timer {
+    interval: 5000
+    repeat: false
+    running: io.acceptChecking
+    onTriggered: {
+      io.acceptChecking = false
+      io.acceptCheckId = ""
+      io.pairNotice = "Could not verify the pairing request. Try again."
+      if (pairCheckProc.running) pairCheckProc.running = false
+    }
+  }
+
+  // Never let an unconfirmed accept suppress a later request forever.
+  property Timer acceptWatchdog: Timer {
+    interval: 10000
+    repeat: false
+    running: io.acceptInFlightId !== ""
+    onTriggered: {
+      io.acceptInFlightId = ""
+    }
+  }
+
   property Timer watchRestartTimer: Timer {
     interval: io.watchBackoffMs
     repeat: false
@@ -788,6 +912,19 @@ QtObject {
     running: false
     onExited: function(exitCode) {
       io.refresh()
+    }
+  }
+
+  // Authoritative pending check: the accept command has no "accept only"
+  // mode, so a stale id would start a new request.
+  property Process pairCheckProc: Process {
+    running: false
+    stdout: StdioCollector {
+      id: pairCheckOut
+      waitForEnd: true
+    }
+    onExited: function(exitCode) {
+      io.onPairCheckOutput(exitCode, pairCheckOut.text)
     }
   }
 }

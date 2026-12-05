@@ -408,6 +408,37 @@ describe("battery + misc display", () => {
     expect(Kcd.canAcceptPair("", "A1B2C3D4")).toBe(false);
   });
 
+  it("isPairRequestFresh stops inside the daemon's 25s window", () => {
+    const now = 1_000_000;
+    expect(Kcd.PAIR_REQUEST_TTL_MS).toBe(20000);
+    expect(Kcd.isPairRequestFresh(now - 1, now)).toBe(true);
+    expect(Kcd.isPairRequestFresh(now - 19999, now)).toBe(true);
+    expect(Kcd.isPairRequestFresh(now - 20000, now)).toBe(false);
+    expect(Kcd.isPairRequestFresh(now - 25000, now)).toBe(false);
+    // A clock that jumped backwards must not extend the window.
+    expect(Kcd.isPairRequestFresh(now + 1, now)).toBe(false);
+    expect(Kcd.isPairRequestFresh(0, now)).toBe(false);
+    expect(Kcd.isPairRequestFresh(NaN, now)).toBe(false);
+  });
+
+  it("isPairPending requires the daemon to still hold the request", () => {
+    const list = JSON.stringify([
+      { id: "aaa", name: "Pixel", state: "PAIR_REQUESTED_BY_PEER" },
+      { id: "bbb", name: "Laptop", state: "PAIR_REQUESTED" },
+      { id: "ccc", name: "Old", state: "UNPAIRED" },
+    ]);
+    expect(Kcd.isPairPending(list, "aaa")).toBe(true);
+    // An outgoing or expired request must not fall through to an accept.
+    expect(Kcd.isPairPending(list, "bbb")).toBe(false);
+    expect(Kcd.isPairPending(list, "ccc")).toBe(false);
+    expect(Kcd.isPairPending(list, "missing")).toBe(false);
+    expect(Kcd.isPairPending(list, "")).toBe(false);
+    expect(Kcd.isPairPending("", "aaa")).toBe(false);
+    expect(Kcd.isPairPending("not json", "aaa")).toBe(false);
+    expect(Kcd.isPairPending("{}", "aaa")).toBe(false);
+    expect(Kcd.isPairPending(null, "aaa")).toBe(false);
+  });
+
   it("normalizeSignal reduces to a label", () => {
     expect(Kcd.normalizeSignal({ signalStrengths: { "0": { networkDetailedType: "LTE" } } }).label).toBe("LTE");
     expect(Kcd.normalizeSignal({ signalStrengths: { "0": { networkType: "Unknown" } } })).toBeNull();

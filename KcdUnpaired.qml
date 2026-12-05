@@ -24,6 +24,8 @@ Column {
   // Accept needs a code the owner can compare; codeless requests are
   // refuse-only.
   property bool acceptEnabled: false
+  // The reviewed request outlived the daemon's window; refuse-only.
+  property bool expired: false
   // Candidates queued behind the reviewed request.
   property int queuedCount: 0
   // Why pairing did nothing, when the kcd build is too old to advertise.
@@ -77,7 +79,9 @@ Column {
       : root.isOffline
         ? root.deviceName + " is paired but not reachable. Wake the phone or open KDE Connect - the panel reconnects on its own."
         : root.hasPending
-          ? "Compare the code with your phone, then accept or refuse below. Nothing pairs until you do."
+          ? root.expired
+            ? "That request expired. Refuse it, then start a new request on your phone."
+            : "Compare the code with your phone, then accept or refuse below. Nothing pairs until you do."
           : root.pairing
             ? "Advertising for pairing... start the request on your phone. Tap Stop to cancel."
             : "No phone is paired yet. Tap Start pairing, then start the request on your phone - you will confirm the code here."
@@ -116,7 +120,9 @@ Column {
     textFormat: Text.PlainText
     width: parent.width
     horizontalAlignment: Text.AlignHCenter
-    text: root.verificationKey !== "" ? root.verificationKey : "No verification code was sent"
+    text: root.expired
+      ? "Request expired"
+      : (root.verificationKey !== "" ? root.verificationKey : "No verification code was sent")
     color: Qt.darker(root.foreground, 1.2)
     font.family: root.fontFamily
     font.pixelSize: Style.font.body
@@ -144,9 +150,11 @@ Column {
       width: (parent.width - parent.spacing) / 2
       iconText: "\uF00C"
       label: "Accept"
-      tooltipText: root.acceptEnabled
-        ? "Pair with " + root.deviceName + ": only if the codes match"
-        : "No verification code was sent; refuse this request"
+      tooltipText: root.expired
+        ? "This request expired; refuse it and ask the phone again"
+        : root.acceptEnabled
+          ? "Pair with " + root.deviceName + ": only if the codes match"
+          : "No verification code was sent; refuse this request"
       foreground: root.foreground
       fontFamily: root.fontFamily
       iconFontFamily: root.iconFontFamily

@@ -103,8 +103,10 @@ omarchy plugin add https://github.com/bethropolis/omarchy-kcd-plugin.git --enabl
   completes. When your phone asks to pair, the panel shows the request and
   its verification code: compare it with the phone, then **Accept** or
   **Refuse**. Nothing is trusted until you accept, so a stranger on the
-  network cannot pair itself. Pairing from the panel uses
-  `kcd pair --advertise-only`.
+  network cannot pair itself. The reviewed request stays fixed while other
+  requests queue. Accept re-checks that kcd still reports it pending, and a
+  request older than 20 seconds is refused instead of starting a new pairing.
+  Pairing from the panel uses `kcd pair --advertise-only`.
   Daemon down?
   **Start daemon** primes the socket, then the next probe wakes the daemon
   on its own.

@@ -88,9 +88,9 @@ describe("pairing panel states", () => {
   it("keys visibility off the pending request, acceptance off the code", () => {
     expect(unpaired).toMatch(/property string pendingPairId/);
     expect(unpaired).toMatch(/hasPending: root\.pendingPairId !== ""/);
-    // The accept tile needs a code; refusal never does.
+    // The accept tile needs a code and a live request; refusal never does.
     expect(unpaired).toMatch(/enabled: root\.acceptEnabled/);
-    expect(panel).toMatch(/acceptEnabled: Kcd\.canAcceptPair\(root\.pendingPairId, root\.verificationKey\)/);
+    expect(panel).toMatch(/acceptEnabled: Kcd\.canAcceptPair\(root\.pendingPairId, root\.verificationKey\)[\s\S]*?!root\.pendingPairExpired && !root\.acceptChecking/);
     const gated = [...unpaired.matchAll(/visible: root\.verificationKey !== ""/g)];
     expect(gated).toEqual([]);
   });
@@ -113,13 +113,15 @@ describe("pairing panel states", () => {
   });
 
   it("clears pending state on rejection, not just the code", () => {
-    expect(io).toMatch(/type === "pair\.rejected"\) \{\s*\n\s*io\.clearPendingPair\(event\.deviceId\)/);
+    expect(io).toMatch(/type === "pair\.rejected"\) \{[\s\S]*?io\.clearPendingPair\(event\.deviceId\)/);
   });
 
   it("freezes the reviewed request and queues later candidates", () => {
     const body = io.slice(io.indexOf("function handlePairRequested"), io.indexOf("function setPendingPair"));
     expect(body).not.toMatch(/io\.pendingPairId\s*=[^=]/);
     expect(body).toMatch(/if \(io\.pendingPairId === ""\) \{[\s\S]*?io\.setPendingPair\(candidate\)/);
+    // A repeat from the same device refreshes the code and its clock.
+    expect(body).toMatch(/if \(io\.pendingPairId === candidate\.id\) \{\s*\n\s*io\.setPendingPair\(candidate\)/);
     expect(body).toMatch(/io\.pairQueue = queue\.concat\(\[candidate\]\)/);
   });
 
@@ -128,6 +130,53 @@ describe("pairing panel states", () => {
     expect(body).toMatch(/target !== io\.pendingPairId/);
     expect(body).toMatch(/io\.pairQueue = kept/);
     expect(body).toMatch(/io\.setPendingPair\(queue\[0\]\)/);
+  });
+});
+
+describe("stale pairing approvals never start a new request", () => {
+  const io = qml("KcdIo.qml");
+  const unpaired = qml("KcdUnpaired.qml");
+  const panel = qml("Panel.qml");
+
+  it("asks the daemon for the pending state before accepting", () => {
+    const body = io.slice(io.indexOf("function acceptPendingPair"), io.indexOf("function onPairCheckOutput"));
+    // The accept command itself has no accept-only mode.
+    expect(body).toMatch(/pairCheckProc\.command = \["kcd", "devices", "--json"\]/);
+    expect(body).not.toMatch(/execDetached/);
+    expect(io).toMatch(/Kcd\.isPairPending\(text, id\)/);
+    // A failed or non-pending check must never fall through to kcd pair.
+    const check = io.slice(io.indexOf("function onPairCheckOutput"), io.indexOf("function expirePendingPair"));
+    expect(check.indexOf("Kcd.isPairPending")).toBeLessThan(check.indexOf("Kcd.acceptPairCommand"));
+  });
+
+  it("expires the reviewed request before the daemon's 25s deadline", () => {
+    // The 20s TTL lives in Kcd.js; both the timer and the click re-check it.
+    expect(io).toMatch(/property Timer pairExpiryTimer: Timer/);
+    expect(io).toMatch(/Kcd\.isPairRequestFresh\(io\.pendingPairAtMs, Date\.now\(\)\)/);
+    expect(unpaired).toMatch(/property bool expired: false/);
+    expect(unpaired).toMatch(/"Request expired"/);
+    expect(panel).toMatch(/expired: root\.pendingPairExpired/);
+    expect(panel).toMatch(/!root\.pendingPairExpired/);
+  });
+
+  it("recovers if the daemon state query wedges", () => {
+    expect(io).toMatch(/property Timer pairCheckTimeout: Timer/);
+    expect(io).toMatch(/running: io\.acceptChecking/);
+    expect(io).toMatch(/pairCheckProc\.running = false/);
+  });
+
+  it("cancels a new request that arrives after our accept", () => {
+    const body = io.slice(io.indexOf("function handlePairRequested"), io.indexOf("function setPendingPair"));
+    expect(body).toMatch(/io\.acceptInFlightId !== "" && candidate\.id === io\.acceptInFlightId/);
+    expect(body).toMatch(/io\.cancelStaleAccept\(candidate\.id\)/);
+    const cancel = io.slice(io.indexOf("function cancelStaleAccept"), io.indexOf("function rejectPendingPair"));
+    expect(cancel).toMatch(/Kcd\.rejectPairCommand\(id\)/);
+    expect(io).toMatch(/if \(io\.acceptInFlightId === event\.deviceId\) io\.acceptInFlightId = ""/);
+  });
+
+  it("turns the daemon's timeout event into an explanation", () => {
+    expect(io).toMatch(/event\.payload\.reason === "timeout"/);
+    expect(io).toMatch(/"That pairing request had expired/);
   });
 });
 
