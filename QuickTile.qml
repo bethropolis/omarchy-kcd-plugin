@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Icon glyph over a small label; disabled tiles dim and ignore clicks.
@@ -9,7 +10,7 @@ Rectangle {
   property string iconText: ""
   property string label: ""
   property string tooltipText: ""
-  property color foreground: Color.foreground
+  property color foreground: Commons.Color.foreground
   property string fontFamily: Style.font.family
   // Icon glyph only (label keeps `fontFamily`); defaults to the theme
   // font when unset.
@@ -24,12 +25,12 @@ Rectangle {
   height: implicitHeight
   radius: Style.cornerRadius
   color: tileMouse.containsMouse && root.enabled
-    ? Style.hoverFillFor(foreground, Color.accent)
+    ? Style.hoverFillFor(foreground, Commons.Color.accent)
     : root.accent && root.enabled
-      ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.16)
+      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
       : Qt.rgba(foreground.r, foreground.g, foreground.b, 0.06)
   border.color: root.accent && root.enabled
-    ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.5)
+    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.5)
     : Qt.rgba(foreground.r, foreground.g, foreground.b, 0.06)
   border.width: 1
   opacity: root.enabled ? 1.0 : 0.45
@@ -44,7 +45,7 @@ Rectangle {
       textFormat: Text.PlainText
       anchors.horizontalCenter: parent.horizontalCenter
       text: root.iconText
-      color: root.accent && root.enabled ? Color.accent : root.foreground
+      color: root.accent && root.enabled ? Commons.Color.accent : root.foreground
       font.family: root.iconFontFamily
       font.pixelSize: Style.font.body
     }

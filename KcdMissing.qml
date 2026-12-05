@@ -1,12 +1,13 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // No kcd IO attempted here; explainer plus manual re-probe.
 Column {
   id: root
 
-  property color foreground: Color.foreground
+  property color foreground: Commons.Color.foreground
   property string fontFamily: Style.font.family
   // Status glyph and Retry icon only; text stays on `fontFamily`.
   property string iconFontFamily: fontFamily

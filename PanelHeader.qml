@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Kcd.js" as Kcd
 
@@ -19,13 +20,13 @@ Item {
   // Precomputed by the caller — avoids passing the whole device object.
   property string networkTooltip: "Phone offline"
   property string lastSeenText: "—"
-  property color foreground: Color.foreground
+  property color foreground: Commons.Color.foreground
   property string fontFamily: Style.font.family
   // Phone/battery/wifi glyphs only; all copy keeps `fontFamily`.
   property string iconFontFamily: fontFamily
   readonly property color dim: Qt.darker(foreground, 1.5)
   // Connection state follows the theme accent, like the media seeker.
-  property color accent: Color.accent
+  property color accent: Commons.Color.accent
 
   Item {
     id: headerLeftWrap

@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Kcd.js" as Kcd
 
@@ -18,14 +19,14 @@ Rectangle {
   property bool canSeek: true
   property double displayPos: 0
   property double trackLength: 0
-  property color foreground: Color.foreground
+  property color foreground: Commons.Color.foreground
   property string fontFamily: Style.font.family
   // Icon glyphs only; title, artist and timer keep `fontFamily`.
   property string iconFontFamily: fontFamily
   readonly property color dim: Qt.darker(foreground, 1.5)
-  // Theme accent (Color.accent) drives the seeker and play button,
+  // Theme accent (Commons.Color.accent) drives the seeker and play button,
   // never a hardcoded color.
-  property color accent: Color.accent
+  property color accent: Commons.Color.accent
   readonly property string onAccent: accent.hslLightness > 0.5 ? "#161824" : "#ffffff"
 
   signal mediaAction(string action)  // "previous" | "toggle" | "next"

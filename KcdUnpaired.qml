@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // No usable device: down (daemon silent), unpaired (nothing paired),
@@ -10,7 +11,7 @@ Column {
   property string mode: "down"
   // Paired phone in offline mode, else the pairing candidate.
   property string deviceName: "phone"
-  property color foreground: Color.foreground
+  property color foreground: Commons.Color.foreground
   property string fontFamily: Style.font.family
   // Status glyph and tile icons only; copy stays on `fontFamily`.
   property string iconFontFamily: fontFamily

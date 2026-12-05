@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Kcd.js" as Kcd
 
@@ -78,7 +79,7 @@ Panel {
   }
 
   // ---- Panel theming (consumed by the UI sections below).
-  readonly property color contentForeground: bar ? bar.foreground : Color.foreground
+  readonly property color contentForeground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color contentDim: Qt.darker(contentForeground, 1.5)
   readonly property string contentFontFamily: bar ? bar.fontFamily : Style.font.family
   // Probed covering family for icon glyphs; a plain theme font can
@@ -356,10 +357,10 @@ Panel {
         message: "Unpair " + root.deviceName + "? You'll have to accept the pairing on the phone again."
         cancelText: "Cancel"
         confirmText: "Unpair"
-        background: root.bar ? root.bar.background : Color.background
+        background: root.bar ? root.bar.background : Commons.Color.background
         foreground: root.contentForeground
         selectedBackground: Qt.rgba(root.contentForeground.r, root.contentForeground.g, root.contentForeground.b, 0.08)
-        selectedText: Color.accent
+        selectedText: Commons.Color.accent
         fontFamily: root.contentFontFamily
         cornerRadius: Style.cornerRadius
         onCanceled: root.cancelUnpair()

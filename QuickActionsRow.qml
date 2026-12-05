@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Two tile rows (three compact, then two half-width), most-tapped
@@ -14,7 +15,7 @@ Column {
   // never lingers unnoticed.
   property bool storageMounted: false
   property string deviceName: "phone"
-  property color foreground: Color.foreground
+  property color foreground: Commons.Color.foreground
   property string fontFamily: Style.font.family
   // Icons use the probed covering family; labels use `fontFamily`.
   property string iconFontFamily: fontFamily
