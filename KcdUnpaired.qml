@@ -18,9 +18,13 @@ Column {
   property bool pairing: false
   // Pending request code for phone comparison; empty when nothing pending.
   property string verificationKey: ""
-  // Decision UI keys off the id, not the code: codeless requests stay
-  // refusable.
+  // Decision UI keys off the id: codeless requests stay refuse-only.
   property string pendingPairId: ""
+  // Accept needs a code the owner can compare; codeless requests are
+  // refuse-only.
+  property bool acceptEnabled: false
+  // Candidates queued behind the reviewed request.
+  property int queuedCount: 0
   // Why pairing did nothing, when the kcd build is too old to advertise.
   property string pairNotice: ""
   // True while the panel's daemon-start process runs.
@@ -111,11 +115,22 @@ Column {
     textFormat: Text.PlainText
     width: parent.width
     horizontalAlignment: Text.AlignHCenter
-    text: root.verificationKey !== "" ? root.verificationKey : "(no code sent)"
+    text: root.verificationKey !== "" ? root.verificationKey : "No verification code was sent"
     color: Qt.darker(root.foreground, 1.2)
     font.family: root.fontFamily
     font.pixelSize: Style.font.body
     font.bold: true
+  }
+
+  Text {
+    visible: root.hasPending && root.queuedCount > 0
+    textFormat: Text.PlainText
+    width: parent.width
+    horizontalAlignment: Text.AlignHCenter
+    text: root.queuedCount === 1 ? "1 more request waiting" : root.queuedCount + " more requests waiting"
+    color: Qt.darker(root.foreground, 1.5)
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.bodySmall
   }
 
   // The owner decides, never the network.
@@ -128,11 +143,14 @@ Column {
       width: (parent.width - parent.spacing) / 2
       iconText: "\uF00C"
       label: "Accept"
-      tooltipText: "Pair with " + root.deviceName + " — only if the codes match"
+      tooltipText: root.acceptEnabled
+        ? "Pair with " + root.deviceName + ": only if the codes match"
+        : "No verification code was sent; refuse this request"
       foreground: root.foreground
       fontFamily: root.fontFamily
       iconFontFamily: root.iconFontFamily
       accent: true
+      enabled: root.acceptEnabled
       onTapped: root.acceptPairRequested()
     }
 

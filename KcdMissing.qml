@@ -10,6 +10,9 @@ Column {
   property string fontFamily: Style.font.family
   // Status glyph and Retry icon only; text stays on `fontFamily`.
   property string iconFontFamily: fontFamily
+  // Missing and outdated share this panel, only the copy differs.
+  property string title: "kcd not installed"
+  property string body: "This panel needs the kcd daemon. Install it, then tap Retry."
 
   signal retryRequested()
 
@@ -30,7 +33,7 @@ Column {
     textFormat: Text.PlainText
     width: parent.width
     horizontalAlignment: Text.AlignHCenter
-    text: "kcd not installed"
+    text: root.title
     color: root.foreground
     font.family: root.fontFamily
     font.pixelSize: Style.font.title
@@ -42,7 +45,7 @@ Column {
     width: parent.width
     horizontalAlignment: Text.AlignHCenter
     wrapMode: Text.WordWrap
-    text: "This panel needs the kcd daemon. Install it, then tap Retry."
+    text: root.body
     color: Qt.darker(root.foreground, 1.4)
     font.family: root.fontFamily
     font.pixelSize: Style.font.bodySmall

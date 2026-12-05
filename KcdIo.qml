@@ -13,6 +13,8 @@ QtObject {
 
   // Install dir beside the QML: single source for script spawn paths.
   readonly property string pluginDir: Quickshell.env("HOME") + "/.config/omarchy/plugins/io.github.bethropolis.kcd"
+  // Mirrors the daemon art cache: peer art outside it is never decoded.
+  readonly property string artCacheDir: Kcd.artCacheDir(Quickshell.env("HOME"), Quickshell.env("XDG_CACHE_HOME"))
 
   // ---- Icon font: theme family from Panel.qml; the bar injects late,
   // so a change re-probes.
@@ -56,11 +58,17 @@ QtObject {
   // missing state the footer reads "kcd —".
   property string kcdVersion: "—"
   property bool versionOk: false
+  // Supported means the 2.0.1 floor is met, not merely that kcd exists.
+  readonly property bool supported: io.installOk && io.versionOk
   property string verificationKey: ""
   // Candidate awaiting the owner decision; held so the shown code belongs
   // to a real request.
   property string pendingPairId: ""
   property string pendingPairName: ""
+  // Extra candidates behind the reviewed one; first request wins so the
+  // displayed code cannot change under the owner.
+  property var pairQueue: []
+  readonly property int pendingPairCount: pairQueue.length
   // True only once kcd confirms discoverability; starting the process
   // is not proof.
   property bool advertising: false
@@ -100,14 +108,15 @@ QtObject {
     var l = Number(liveTrack.length)
     return isFinite(l) && l > 0 ? l : 0
   }
-  readonly property bool usableArt: hasTrack && Kcd.isUsableArt(liveTrack.albumArtUrl)
+  readonly property bool usableArt: hasTrack && Kcd.isUsableArt(liveTrack.albumArtUrl, io.artCacheDir)
   readonly property bool playing: hasTrack && liveTrack.isPlaying === true
   readonly property bool liveConnected: io.deviceConnected && io.daemonUp
   // "ready" until probes complete avoids a boot flash. Offline means
   // paired-but-unreachable: wait, don't re-pair.
   readonly property string uiState: {
+    if (io.installProbed && !io.installOk) return "missing"
+    if (io.installProbed && io.installOk && !io.versionOk) return "outdated"
     if (!io.installProbed || !io.daemonProbed) return "ready"
-    if (!io.installOk) return "missing"
     if (!io.daemonUp) return "down"
     if (!io.autoDevice) return io.pairedDevice ? "offline" : "unpaired"
     return "ready"
@@ -120,6 +129,7 @@ QtObject {
   }
   readonly property string barTooltip: {
     if (io.installProbed && !io.installOk) return "kcd Phone — kcd not installed"
+    if (io.installProbed && io.installOk && !io.versionOk) return "kcd Phone: kcd " + io.kcdVersion + " is too old"
     if (!autoDevice) {
       if (io.pairedDevice) return io.pairedName + " — offline (asleep?)"
       return io.daemonUp && devices.length > 0 ? "kcd Phone — no paired phone" : "kcd Phone — no phone"
@@ -147,7 +157,7 @@ QtObject {
   // Bounce the stream for a fresh snapshot; the death path restarts it
   // at once with the UI untouched.
   function reconnectWatch() {
-    if (!io.installOk || !io.watchAlive) return
+    if (!io.supported || !io.watchAlive) return
     io.watchRestartTimer.stop()
     io.watchBackoffMs = 2000
     io.watchRestartRequested = true
@@ -161,7 +171,7 @@ QtObject {
       io.stopAdvertising()
       return
     }
-    if (!io.installOk || !io.daemonUp) {
+    if (!io.supported || !io.daemonUp) {
       io.refresh()
       return
     }
@@ -190,7 +200,7 @@ QtObject {
   // Primes kcd.socket (idempotent); the next probe/watch summons the
   // daemon and the panel wakes on its own.
   function startDaemon() {
-    if (daemonProc.running || !io.installOk) return
+    if (daemonProc.running || !io.supported) return
     daemonProc.command = ["systemctl", "--user", "start", "kcd.socket"]
     daemonProc.running = true
   }
@@ -258,9 +268,9 @@ QtObject {
 
   function onVersionOutput(text) {
     var v = Kcd.parseVersionOutput(text)
-    if (!v) return
-    io.kcdVersion = v
-    io.versionOk = true
+    io.kcdVersion = v ? v : "—"
+    // Older daemons pass peer art URLs through, so 2.0.1 is the floor.
+    io.versionOk = v ? Kcd.isSupportedVersion(v) : false
     io.installOk = true
   }
 
@@ -285,11 +295,11 @@ QtObject {
     } else if (type === "pair.requested") {
       io.handlePairRequested(event.deviceId, event.payload)
     } else if (type === "pair.accepted") {
-      io.clearPendingPair()
+      io.clearAllPairs()
       io.stopAdvertising()
       io.applyPairState(event.deviceId, "PAIRED")
     } else if (type === "pair.rejected") {
-      io.clearPendingPair()
+      io.clearPendingPair(event.deviceId)
       io.applyPairState(event.deviceId, "UNPAIRED")
     } else if (type === "connectivity.update") {
       io.applySignal(event.deviceId, event.payload)
@@ -370,26 +380,73 @@ QtObject {
     if (found) io.devices = updated
   }
 
-  // Hold the candidate and its code for owner comparison; nothing is
-  // trusted yet.
+  // Hold the reviewed candidate; later requests queue behind it so the
+  // displayed code cannot be swapped at acceptance time.
   function handlePairRequested(id, payload) {
     if (!id || !Kcd.isSafeDeviceId(id)) return
     var p = payload || {}
-    io.pendingPairId = String(id)
-    io.pendingPairName = String(p.name || id)
-    io.verificationKey = String(p.verificationKey || "")
+    var candidate = {
+      id: String(id),
+      name: String(p.name || id),
+      key: String(p.verificationKey || "")
+    }
+    if (io.pendingPairId === candidate.id) return
+    if (io.pendingPairId === "") {
+      io.setPendingPair(candidate)
+      return
+    }
+    var queue = io.pairQueue
+    if (queue.length >= 8) return
+    for (var i = 0; i < queue.length; i++) {
+      if (queue[i].id === candidate.id) {
+        var next = queue.slice()
+        next[i] = candidate
+        io.pairQueue = next
+        return
+      }
+    }
+    io.pairQueue = queue.concat([candidate])
   }
 
-  function clearPendingPair() {
+  function setPendingPair(candidate) {
+    io.pendingPairId = candidate.id
+    io.pendingPairName = candidate.name
+    io.verificationKey = candidate.key
+  }
+
+  // Device-scoped so a late event for one candidate cannot clear another.
+  function clearPendingPair(id) {
+    var target = String(id || "")
+    if (target !== "" && target !== io.pendingPairId) {
+      var kept = []
+      for (var i = 0; i < io.pairQueue.length; i++) {
+        if (io.pairQueue[i].id !== target) kept.push(io.pairQueue[i])
+      }
+      io.pairQueue = kept
+      return
+    }
+    var queue = io.pairQueue
     io.pendingPairId = ""
     io.pendingPairName = ""
     io.verificationKey = ""
+    if (queue.length === 0) {
+      io.pairQueue = []
+      return
+    }
+    io.setPendingPair(queue[0])
+    io.pairQueue = queue.slice(1)
   }
 
-  // Accept exactly the confirmed device; other candidates need their own
-  // accept.
+  function clearAllPairs() {
+    io.pendingPairId = ""
+    io.pendingPairName = ""
+    io.verificationKey = ""
+    io.pairQueue = []
+  }
+
+  // Accept exactly the reviewed id and code; a codeless request is refused.
   function acceptPendingPair() {
-    if (io.pendingPairId === "") return
+    if (!Kcd.canAcceptPair(io.pendingPairId, io.verificationKey)) return
     var cmd = Kcd.acceptPairCommand(io.pendingPairId)
     if (!cmd) return
     Quickshell.execDetached(cmd)
@@ -399,9 +456,10 @@ QtObject {
   // device.
   function rejectPendingPair() {
     if (io.pendingPairId === "") return
-    var cmd = Kcd.rejectPairCommand(io.pendingPairId)
+    var id = io.pendingPairId
+    var cmd = Kcd.rejectPairCommand(id)
     if (cmd) Quickshell.execDetached(cmd)
-    io.clearPendingPair()
+    io.clearPendingPair(id)
   }
 
   function applyPairState(id, state) {
@@ -577,12 +635,12 @@ QtObject {
     }
   }
 
-  // Re-probe missing/down every 10s while open. The `running` binding
-  // (not discipline) guarantees never-while-closed.
+  // Re-probe missing/outdated/down every 10s while open. The `running`
+  // binding (not discipline) guarantees never-while-closed.
   property Timer downProbeTimer: Timer {
     interval: 10000
     repeat: true
-    running: io.panelOpen && (io.uiState === "missing" || io.uiState === "down")
+    running: io.panelOpen && (io.uiState === "missing" || io.uiState === "outdated" || io.uiState === "down")
     onTriggered: {
       io.refresh()
     }
@@ -631,7 +689,7 @@ QtObject {
     // to say so.
     io.daemonProbed = true
     io.daemonUp = false
-    if (!io.installOk) return
+    if (!io.supported) return
     io.daemonText = "kcd — reconnecting…"
     io.watchBackoffMs = Math.min(io.watchBackoffMs * 2, 30000)
     io.watchRestartTimer.restart()
@@ -658,9 +716,9 @@ QtObject {
   // top-ups, watch lifecycle. Nothing runs while closed.
 
   // Sole live channel: full snapshot on connect, events after. Flip
-  // watchAlive, never running, to keep the installOk gate.
+  // watchAlive, never running, to keep the supported gate.
   property Process watchProc: Process {
-    running: io.installOk && io.watchAlive
+    running: io.supported && io.watchAlive
     command: ["kcd", "watch", "--json", "--events", "device.added,device.removed,device.connected,device.disconnected,battery.update,mpris.update,connectivity.update,sftp.mounted,sftp.unmounted,pair.accepted,pair.requested,pair.rejected"]
     stdout: SplitParser {
       onRead: function(data) { io.noteWatchLine(); io.handleWatchLine(data) }
@@ -684,8 +742,8 @@ QtObject {
     }
     onExited: function(exitCode) {
       io.installProbed = true
-      // Exit code alone decides installed-ness; the version string only
-      // feeds the footer.
+      // Exit code decides installed-ness; the parsed version decides
+      // whether that install is new enough to trust.
       if (exitCode !== 0) {
         io.installOk = false
         io.versionOk = false
@@ -720,7 +778,7 @@ QtObject {
         io.pairNotice = "This kcd build cannot advertise for pairing. Update it, or pair from a terminal: kcd pair"
       }
       io.pairStopping = false
-      io.clearPendingPair()
+      io.clearAllPairs()
       io.refresh()
     }
   }

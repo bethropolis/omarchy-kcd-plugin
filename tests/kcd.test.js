@@ -175,24 +175,39 @@ describe("media helpers", () => {
     expect(Kcd.isFreshMedia(null)).toBe(false);
   });
 
-  it("isUsableArt only allows daemon-re-encoded jpg file urls", () => {
-    expect(Kcd.isUsableArt("file:///a.jpg")).toBe(true);
-    expect(Kcd.isUsableArt("file:///cache/ART.JPG")).toBe(true);
+  it("artCacheDir mirrors the daemon's XDG cache default", () => {
+    expect(Kcd.artCacheDir("/home/u", "")).toBe("/home/u/.cache/kcd/art");
+    expect(Kcd.artCacheDir("/home/u", "/var/cache/u")).toBe("/var/cache/u/kcd/art");
+    expect(Kcd.artCacheDir("/home/u", "/var/cache/u/")).toBe("/var/cache/u/kcd/art");
+    expect(Kcd.artCacheDir("", "")).toBe("");
+  });
+
+  it("isUsableArt only allows re-encoded jpg inside the art cache", () => {
+    const dir = "/home/u/.cache/kcd/art";
+    expect(Kcd.isUsableArt("file:///home/u/.cache/kcd/art/abc.jpg", dir)).toBe(true);
+    expect(Kcd.isUsableArt("file:///home/u/.cache/kcd/art/ART.JPG", dir)).toBe(true);
+    expect(Kcd.isUsableArt("file:///home/u/.cache/kcd/art/123.jpg?x=1", dir)).toBe(true);
+    expect(Kcd.isUsableArt("file:///home/u%20x/.cache/kcd/art/abc.jpg", "/home/u x/.cache/kcd/art")).toBe(true);
+    // Peer-chosen local paths are never decoded, only cache writes are.
+    expect(Kcd.isUsableArt("file:///home/u/Pictures/huge.jpg", dir)).toBe(false);
+    expect(Kcd.isUsableArt("file:///home/u/.cache/kcd/art/../huge.jpg", dir)).toBe(false);
+    expect(Kcd.isUsableArt("file:///home/u/.cache/kcd/art/sub/abc.jpg", dir)).toBe(false);
+    expect(Kcd.isUsableArt("file:///home/u/.cache/kcd/art/abc.jpg", "")).toBe(false);
     // Remote URLs render the placeholder: Qt buffers them with no byte limit.
-    expect(Kcd.isUsableArt("https://x/y.png")).toBe(false);
-    expect(Kcd.isUsableArt("http://x/y.png")).toBe(false);
+    expect(Kcd.isUsableArt("https://x/y.png", dir)).toBe(false);
+    expect(Kcd.isUsableArt("http://x/y.png", dir)).toBe(false);
     // Non-jpg file urls are pre-upgrade raw cache entries the daemon can
     // resolve without re-encoding; only re-encoded .jpg is safe to decode.
-    expect(Kcd.isUsableArt("file:///a.png")).toBe(false);
-    expect(Kcd.isUsableArt("file:///a.gif")).toBe(false);
-    expect(Kcd.isUsableArt("file:///a.webp")).toBe(false);
+    expect(Kcd.isUsableArt("file:///home/u/.cache/kcd/art/a.png", dir)).toBe(false);
+    expect(Kcd.isUsableArt("file:///home/u/.cache/kcd/art/a.gif", dir)).toBe(false);
+    expect(Kcd.isUsableArt("file:///home/u/.cache/kcd/art/a.webp", dir)).toBe(false);
     // Query or fragment must not hide the real extension.
-    expect(Kcd.isUsableArt("file:///a.png?.jpg")).toBe(false);
-    expect(Kcd.isUsableArt("file:///a.png#x.jpg")).toBe(false);
-    expect(Kcd.isUsableArt("kdeconnect:/artUri?x=1")).toBe(false);
-    expect(Kcd.isUsableArt("")).toBe(false);
-    expect(Kcd.isUsableArt(null)).toBe(false);
-    expect(Kcd.isUsableArt("file ://x")).toBe(false);
+    expect(Kcd.isUsableArt("file:///home/u/.cache/kcd/art/a.png?.jpg", dir)).toBe(false);
+    expect(Kcd.isUsableArt("file:///home/u/.cache/kcd/art/a.png#x.jpg", dir)).toBe(false);
+    expect(Kcd.isUsableArt("kdeconnect:/artUri?x=1", dir)).toBe(false);
+    expect(Kcd.isUsableArt("", dir)).toBe(false);
+    expect(Kcd.isUsableArt(null, dir)).toBe(false);
+    expect(Kcd.isUsableArt("file ://x", dir)).toBe(false);
   });
 
   it("positionText and progress", () => {
@@ -367,6 +382,30 @@ describe("battery + misc display", () => {
     expect(Kcd.parseVersionOutput("nothing")).toBeNull();
     expect(Kcd.formatLastSeen("garbage")).toBe("—");
     expect(Kcd.formatLastSeen(new Date().toISOString())).toBe("Now");
+  });
+
+  it("isSupportedVersion enforces the 2.0.1 floor", () => {
+    expect(Kcd.isSupportedVersion("v2.0.1")).toBe(true);
+    expect(Kcd.isSupportedVersion("v2.0.1+20.g6d937f7")).toBe(true);
+    expect(Kcd.isSupportedVersion("v2.1.0")).toBe(true);
+    expect(Kcd.isSupportedVersion("v10.0.0")).toBe(true);
+    expect(Kcd.isSupportedVersion("v2.0.0")).toBe(false);
+    expect(Kcd.isSupportedVersion("v2.0.0+2.g4325209")).toBe(false);
+    expect(Kcd.isSupportedVersion("v1.99.99")).toBe(false);
+    expect(Kcd.isSupportedVersion("")).toBe(false);
+    expect(Kcd.isSupportedVersion("garbage")).toBe(false);
+    expect(Kcd.isSupportedVersion(null)).toBe(false);
+  });
+
+  it("canAcceptPair needs a safe id and an 8 hex code", () => {
+    expect(Kcd.canAcceptPair("a1b2c3d4", "A1B2C3D4")).toBe(true);
+    expect(Kcd.canAcceptPair("a1b2c3d4", "a1b2c3d4")).toBe(true);
+    expect(Kcd.canAcceptPair("a1b2c3d4", "")).toBe(false);
+    expect(Kcd.canAcceptPair("a1b2c3d4", "1234")).toBe(false);
+    expect(Kcd.canAcceptPair("a1b2c3d4", "ZZZZZZZZ")).toBe(false);
+    expect(Kcd.canAcceptPair("a1b2c3d4", "A1B2C3D4E")).toBe(false);
+    expect(Kcd.canAcceptPair("a/b", "A1B2C3D4")).toBe(false);
+    expect(Kcd.canAcceptPair("", "A1B2C3D4")).toBe(false);
   });
 
   it("normalizeSignal reduces to a label", () => {

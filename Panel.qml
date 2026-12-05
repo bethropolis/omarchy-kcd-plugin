@@ -49,6 +49,7 @@ Panel {
   readonly property string verificationKey: io.verificationKey
   readonly property string pendingPairName: io.pendingPairName
   readonly property string pendingPairId: io.pendingPairId
+  readonly property int pendingPairCount: io.pendingPairCount
   readonly property string pairNotice: io.pairNotice
   readonly property bool startingDaemon: io.startingDaemon
 
@@ -247,7 +248,11 @@ Panel {
 
           // ---- State panels (exactly one is ever visible)
           KcdMissing {
-            visible: root.uiState === "missing"
+            visible: root.uiState === "missing" || root.uiState === "outdated"
+            title: root.uiState === "outdated" ? "kcd is too old" : "kcd not installed"
+            body: root.uiState === "outdated"
+              ? "This plugin needs kcd 2.0.1 or newer. Upgrade kcd, then tap Retry."
+              : "This panel needs the kcd daemon. Install it, then tap Retry."
             foreground: root.contentForeground
             fontFamily: root.contentFontFamily
             iconFontFamily: root.contentIconFont
@@ -263,6 +268,8 @@ Panel {
             pairing: root.pairing
             verificationKey: root.verificationKey
             pendingPairId: root.pendingPairId
+            acceptEnabled: Kcd.canAcceptPair(root.pendingPairId, root.verificationKey)
+            queuedCount: root.pendingPairCount
             pairNotice: root.pairNotice
             startingDaemon: root.startingDaemon
             foreground: root.contentForeground

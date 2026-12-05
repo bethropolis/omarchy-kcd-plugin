@@ -85,10 +85,12 @@ describe("pairing panel states", () => {
     expect(unpaired).not.toMatch(/auto-accept/i);
   });
 
-  it("keys the decision UI off the pending request, not the code", () => {
+  it("keys visibility off the pending request, acceptance off the code", () => {
     expect(unpaired).toMatch(/property string pendingPairId/);
     expect(unpaired).toMatch(/hasPending: root\.pendingPairId !== ""/);
-    // No decision element may gate on verificationKey alone.
+    // The accept tile needs a code; refusal never does.
+    expect(unpaired).toMatch(/enabled: root\.acceptEnabled/);
+    expect(panel).toMatch(/acceptEnabled: Kcd\.canAcceptPair\(root\.pendingPairId, root\.verificationKey\)/);
     const gated = [...unpaired.matchAll(/visible: root\.verificationKey !== ""/g)];
     expect(gated).toEqual([]);
   });
@@ -111,7 +113,38 @@ describe("pairing panel states", () => {
   });
 
   it("clears pending state on rejection, not just the code", () => {
-    expect(io).toMatch(/type === "pair\.rejected"\) \{\s*\n\s*io\.clearPendingPair\(\)/);
+    expect(io).toMatch(/type === "pair\.rejected"\) \{\s*\n\s*io\.clearPendingPair\(event\.deviceId\)/);
+  });
+
+  it("freezes the reviewed request and queues later candidates", () => {
+    const body = io.slice(io.indexOf("function handlePairRequested"), io.indexOf("function setPendingPair"));
+    expect(body).not.toMatch(/io\.pendingPairId\s*=[^=]/);
+    expect(body).toMatch(/if \(io\.pendingPairId === ""\) \{[\s\S]*?io\.setPendingPair\(candidate\)/);
+    expect(body).toMatch(/io\.pairQueue = queue\.concat\(\[candidate\]\)/);
+  });
+
+  it("clears only the matching device and promotes the queue", () => {
+    const body = io.slice(io.indexOf("function clearPendingPair"), io.indexOf("function clearAllPairs"));
+    expect(body).toMatch(/target !== io\.pendingPairId/);
+    expect(body).toMatch(/io\.pairQueue = kept/);
+    expect(body).toMatch(/io\.setPendingPair\(queue\[0\]\)/);
+  });
+});
+
+describe("version and art gates", () => {
+  const io = qml("KcdIo.qml");
+  const panel = qml("Panel.qml");
+
+  it("refuses daemons below the 2.0.1 floor", () => {
+    expect(io).toMatch(/io\.versionOk = v \? Kcd\.isSupportedVersion\(v\) : false/);
+    expect(io).toMatch(/if \(io\.installProbed && io\.installOk && !io\.versionOk\) return "outdated"/);
+    expect(io).toMatch(/running: io\.supported && io\.watchAlive/);
+    expect(panel).toMatch(/visible: root\.uiState === "missing" \|\| root\.uiState === "outdated"/);
+  });
+
+  it("confines album art to the daemon cache directory", () => {
+    expect(io).toMatch(/Kcd\.artCacheDir\(Quickshell\.env\("HOME"\), Quickshell\.env\("XDG_CACHE_HOME"\)\)/);
+    expect(io).toMatch(/Kcd\.isUsableArt\(liveTrack\.albumArtUrl, io\.artCacheDir\)/);
   });
 });
 
@@ -139,8 +172,9 @@ describe("downProbeTimer never runs when closed", () => {
     expect(m[1]).toMatch(/running: io\.panelOpen &&/);
   });
 
-  it("fires only in the missing/down states", () => {
+  it("fires only in the missing/outdated/down states", () => {
     expect(m[1]).toMatch(/uiState === "missing"/);
+    expect(m[1]).toMatch(/uiState === "outdated"/);
     expect(m[1]).toMatch(/uiState === "down"/);
     expect(m[1]).toMatch(/repeat: true/);
     expect(m[1]).toMatch(/io\.refresh\(\)/);

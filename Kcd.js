@@ -181,12 +181,28 @@ function numOr(value, fallback) {
   return isFinite(n) && n >= 0 ? n : fallback
 }
 
-// file:// only (Qt buffers remote art uncapped), .jpg only: the daemon
-// re-encodes cache writes to .jpg, so anything else is replayable raw bytes.
-function isUsableArt(url) {
+// Daemon cache default mirrors kcd's NewArtCache: $XDG_CACHE_HOME/kcd/art,
+// else $HOME/.cache/kcd/art.
+function artCacheDir(home, xdgCacheHome) {
+  var base = xdgCacheHome ? String(xdgCacheHome) : ""
+  if (base === "" && home) base = String(home) + "/.cache"
+  if (base === "") return ""
+  return base.replace(/\/+$/, "") + "/kcd/art"
+}
+
+// file:// under the daemon's art cache, .jpg only. The daemon re-encodes
+// cache writes and bounds them; other local paths are peer-reachable.
+function isUsableArt(url, cacheDir) {
   var s = String(url || "")
   if (s.indexOf("file://") !== 0) return false
-  return /\.jpg$/i.test(s.split(/[?#]/)[0])
+  var path = s.slice(7).split(/[?#]/)[0]
+  if (path.indexOf("%") !== -1) {
+    try { path = decodeURIComponent(path) } catch (e) { return false }
+  }
+  var dir = String(cacheDir || "").replace(/\/+$/, "")
+  if (dir === "") return false
+  if (path.indexOf(dir + "/") !== 0) return false
+  return /^[A-Za-z0-9_-]+\.jpg$/i.test(path.slice(dir.length + 1))
 }
 
 // One watch --json stdout line: { event } for real events, { skip } for
@@ -295,6 +311,16 @@ function rejectPairCommand(deviceId) {
   var id = String(deviceId || "")
   if (!isSafeDeviceId(id)) return null
   return ["kcd", "unpair", id]
+}
+
+// The daemon's verification code is 8 hex chars. No code means no shared
+// secret to compare, so accepting would be unverified pairing.
+function isValidPairCode(code) {
+  return /^[0-9A-Fa-f]{8}$/.test(String(code || ""))
+}
+
+function canAcceptPair(deviceId, code) {
+  return isSafeDeviceId(deviceId) && isValidPairCode(code)
 }
 
 // Parse one line of `kcd pair --advertise-only --json`.
@@ -459,6 +485,24 @@ function parseVersionOutput(text) {
   return m ? "v" + m[1] : null
 }
 
+var MIN_KCD_VERSION = "2.0.1"
+
+function versionParts(version) {
+  var m = String(version || "").match(/^v?(\d+)\.(\d+)\.(\d+)/)
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
+}
+
+// Older daemons forward peer-supplied art URLs, so 2.0.1 is a hard floor.
+function isSupportedVersion(version) {
+  var have = versionParts(version)
+  var need = versionParts(MIN_KCD_VERSION)
+  if (!have || !need) return false
+  for (var i = 0; i < 3; i++) {
+    if (have[i] !== need[i]) return have[i] > need[i]
+  }
+  return true
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     normalizeDevice: normalizeDevice,
@@ -472,11 +516,14 @@ if (typeof module !== "undefined") {
     pickAutoDevice: pickAutoDevice,
     normalizeTrack: normalizeTrack,
     parseVersionOutput: parseVersionOutput,
+    isSupportedVersion: isSupportedVersion,
     isSafeDeviceId: isSafeDeviceId,
     configTomlPath: configTomlPath,
     pairCommand: pairCommand,
     acceptPairCommand: acceptPairCommand,
     rejectPairCommand: rejectPairCommand,
+    isValidPairCode: isValidPairCode,
+    canAcceptPair: canAcceptPair,
     parseAdvertiseOutput: parseAdvertiseOutput,
     unpairCommand: unpairCommand,
     mountCommand: mountCommand,
@@ -484,6 +531,7 @@ if (typeof module !== "undefined") {
     shareCommand: shareCommand,
     screenshotShareCommand: screenshotShareCommand,
     stickDevice: stickDevice,
+    artCacheDir: artCacheDir,
     isUsableArt: isUsableArt,
     parseWatchLine: parseWatchLine,
     watchCommand: watchCommand,

@@ -28,7 +28,10 @@ transport controls, and single-press quick actions.
 
 kcd 2.0.1 is the minimum. 2.0.0 introduced the daemon-side album-art
 authorization and cache-path fixes this plugin relies on; 2.0.1 also drops
-peer-supplied local art URLs at intake. Earlier daemons are not supported.
+peer-supplied local art URLs at intake. Earlier daemons are not supported:
+the panel shows an upgrade prompt instead of running. Album art is decoded
+only from kcd's cache directory, so a custom `cache.album_art_dir` is not
+displayed.
 
 ## Install
 
