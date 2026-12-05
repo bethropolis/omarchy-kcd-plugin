@@ -68,9 +68,59 @@ if resp["ok"]:
         print(f'{dev["name"]} ({dev["id"]}) — {dev["state"]}')
 ```
 
+Manual connections use the `connect` command with either a LAN address or a
+Bluetooth address:
+
+```python
+ipc_request(sock, "connect", {"ip": "192.168.1.42"})
+ipc_request(sock, "connect", {"bluetooth": "AA:BB:CC:DD:EE:FF"})
+```
+
+Bluetooth is opt-in (`[bluetooth] enabled = true`) and requires the phone to be
+paired/bonded with BlueZ. The IP path is asynchronous; watch
+`device.connected` or re-read `devices`. The Bluetooth path is synchronous and
+returns `data.deviceId` after the identity handshake, so it can be paired
+immediately. Device summaries include `transport` (`tcp` or `bluetooth`) and
+`bluetoothAddress` when applicable.
+
 ---
 
 ## 3. Device Lifecycle
+
+### Go client package
+
+Go integrations can use `github.com/bethropolis/kcd/pkg/client`. The package
+keeps the existing exported `Client` fields and also provides a constructor
+and capability handshake:
+
+```go
+cl := client.New(socketPath)
+
+// Capability negotiation
+hello, err := cl.Hello()
+if err != nil {
+    return err
+}
+fmt.Println(hello.APIVersion, hello.Features)
+
+// Persistent keepalive session for request pipelining
+session, err := cl.OpenKeepAlive()
+if err != nil {
+    return err
+}
+defer session.Close()
+
+res, err := session.Call("ping", map[string]string{"deviceId": "a1b2..."}, time.Second)
+
+// Stream live events, optionally resuming from a previous sequence token
+ch := make(chan events.Event, 64)
+err = cl.WatchSince(ctx, []string{"battery.update", "device.connected"}, lastSeq, ch)
+```
+
+`client.APIVersion` is the IPC contract version. Additive capabilities are
+listed by `Hello`; callers should check those feature names rather than parse
+the daemon version string. Use `OpenKeepAlive()` for long-lived interactive
+sessions to pipeline requests without per-call socket reconnects.
 
 ### 3.1 Listing Devices
 
@@ -84,8 +134,8 @@ for dev in resp["data"]:
 
 States: `UNPAIRED`, `PAIR_REQUESTED`, `PAIR_REQUESTED_BY_PEER`, `PAIRED`.
 
-> **Auto-device selection:** `connected: true` only means a raw TCP socket
-> is open — unpaired strangers on the LAN also appear connected. Never
+> **Auto-device selection:** `connected: true` only means a raw transport
+> socket is open — unpaired strangers on the LAN also appear connected. Never
 > auto-select the first entry with `connected == true`. Always prefer a
 > device with `connected and state == "PAIRED"`, falling back to any
 > `state == "PAIRED"` device, and to nothing otherwise:
@@ -280,8 +330,8 @@ except KeyboardInterrupt:
 | Filter string | When it fires |
 |---|---|
 | `state.snapshot` | Once per watch connection, right after the ack — full state for all known devices (online and offline); sent regardless of filters |
-| `device.connected` | TCP connection established |
-| `device.disconnected` | TCP connection lost |
+| `device.connected` | Transport connection established |
+| `device.disconnected` | Transport connection lost |
 | `battery.update` | Battery level or charging state changed |
 | `notification` | Push notification from device |
 | `share.progress` | File transfer progress update |
@@ -452,8 +502,9 @@ ipc_request(sock, "remote_volume_mute", {
 ```
 
 Volume changes from the phone arrive as `volume.update` events. The event payload
-is either `{"name", "volume", "muted"}` for a single sink change or `{"sinks": [...]}`
-for the full sink list.
+is either a per-sink object with `name` and any known `volume` / `muted` fields,
+or `{"sinks": [...]}` for the full sink list. The phone can send volume and mute
+as separate packets, so clients should preserve cached fields that are absent.
 
 ### 5.11 Get SFTP Connection Info
 
@@ -825,7 +876,7 @@ kcd watch --events=connectivity.update
 
 If you are implementing a full KDE Connect network-level client (not just IPC),
 refer to the upstream protocol spec at
-<https://github.com/KDE/kdeconnect-meta/blob/work/protocol-schemas/protocol.md>.
+<https://invent.kde.org/network/kdeconnect-meta/-/blob/master/protocol.md>.
 
 ### Getting Help
 - **Ask questions or Issues**: feel free to ask questions in kcd discussion page  or file an issue that you may find, also if something can better be done upstream than in client do a feature request through issues
